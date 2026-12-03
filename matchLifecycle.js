@@ -19,22 +19,22 @@ function observeMatch(state, data) {
 
 function consumePostMatch(state, data, now = Date.now()) {
   const matchGuid = matchGuidFrom(data) || state.activeMatchGuid;
+  const activeMatchSeen = state.activeMatchSeen;
+  state.activeMatchGuid = null;
+  state.activeMatchSeen = false;
   if (matchGuid) {
     if (matchGuid === state.lastHandledMatchGuid) return false;
     state.lastHandledMatchGuid = matchGuid;
     return true;
   }
 
-  if (!state.activeMatchSeen || (state.lastAnonymousPostMatchAt && now - state.lastAnonymousPostMatchAt < ANONYMOUS_MATCH_DEDUPE_MS)) return false;
+  if (!activeMatchSeen || (state.lastAnonymousPostMatchAt && now - state.lastAnonymousPostMatchAt < ANONYMOUS_MATCH_DEDUPE_MS)) return false;
   state.lastAnonymousPostMatchAt = now;
   return true;
 }
 
 function destroyMatch(state, data, now = Date.now()) {
-  const shouldPoll = consumePostMatch(state, data, now);
-  state.activeMatchGuid = null;
-  state.activeMatchSeen = false;
-  return shouldPoll;
+  return consumePostMatch(state, data, now);
 }
 
 module.exports = { createMatchLifecycleState, observeMatch, consumePostMatch, destroyMatch };

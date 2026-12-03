@@ -61,7 +61,7 @@ function consumeExternalResultForDelta(delta) {
   return true;
 }
 
-function updateSession(modesArray) {
+function updateSession(modesArray, { countResults = true } = {}) {
   const today = new Date().toDateString();
   const events = [];
   if (today !== currentDay) {
@@ -82,6 +82,10 @@ function updateSession(modesArray) {
     prevMMR = { ...currentMMR };
     return { wins, losses, changed: false, events };
   }
+
+  // Tracker.gg may show an intermediate or stale MMR while a match is still
+  // active. Keep the last settled MMR as the result baseline until it ends.
+  if (!countResults) return { wins, losses, changed: false, events };
 
   let changed = false;
   for (const [id, curr] of Object.entries(currentMMR)) {

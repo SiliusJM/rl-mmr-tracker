@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "start:cli": "node index.js",
-    "test": "node test/mmrConfirmation.test.js && node test/matchLifecycle.test.js",
+    "test": "node test/mmrConfirmation.test.js && node test/matchLifecycle.test.js && node test/sessionTracker.test.js",
     "dist": "electron-builder --win --x64",
     "dist:portable": "electron-builder --win portable --x64"
   },

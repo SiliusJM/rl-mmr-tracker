@@ -133,7 +133,7 @@ No es necesario cambiar `Port=49123` ni `WebPort=49124` salvo que tengas una con
 
 ### ¿Qué hace la Stats API?
 
-Cuando termina una partida, Rocket League informa el resultado al tracker mediante la conexión local. El programa puede entonces actualizar inmediatamente el contador `📊 Hoy: X Ganados - Y Perdidos`. Si sales de una partida después de que termina pero antes de permanecer en la pantalla final, Rocket League envía `MatchDestroyed`: el tracker inicia igualmente la vigilancia de MMR. Tracker.gg sigue consultándose por separado para obtener el nuevo MMR.
+Cuando termina una partida, Rocket League informa el resultado al tracker mediante la conexión local. El programa puede entonces actualizar inmediatamente el contador `📊 Hoy: X Ganados - Y Perdidos`. Si sales de una partida después de que termina pero antes de permanecer en la pantalla final, Rocket League envía `MatchDestroyed`: el tracker inicia igualmente la vigilancia de MMR. Tracker.gg sigue consultándose por separado para obtener el nuevo MMR. Durante una partida activa, las lecturas de Tracker.gg pueden variar; el MMR visible sigue sincronizándose, pero esos cambios intermedios no suman partidas. Al terminar, el resultado se compara con el último MMR de una partida cerrada.
 
 ---
 
@@ -187,7 +187,7 @@ Durante esta vigilancia se pausa temporalmente el polling normal para evitar con
 
 ### Respaldo si falta un evento de Rocket League
 
-Para evitar que una salida rápida obligue a detener e iniciar la aplicación, las lecturas normales también pueden sincronizar el MMR. Un cambio se acepta solo cuando Tracker.gg devuelve el mismo valor en **dos lecturas consecutivas**. Así se corrige un MMR realmente actualizado aunque no llegue `MatchEnded`, sin aceptar una lectura aislada u obsoleta como una victoria o derrota.
+Para evitar que una salida rápida obligue a detener e iniciar la aplicación, las lecturas normales también pueden sincronizar el MMR. Un cambio se acepta solo cuando Tracker.gg devuelve el mismo valor en **dos lecturas consecutivas**. Esta confirmación sincroniza el MMR, pero durante una partida activa no añade una victoria ni una derrota al contador. Si no hay una partida activa detectada o se pierde la conexión con Rocket League, el cambio confirmado sigue sirviendo como respaldo para el contador.
 
 ### Verificación de Tracker.gg (HTTP 403/429)
 

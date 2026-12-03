@@ -18,6 +18,7 @@ test('MatchDestroyed does not duplicate a MatchEnded sync for the same match', (
   observeMatch(state, { MatchGuid: 'match-2' });
 
   assert.equal(consumePostMatch(state, { MatchGuid: 'match-2' }), true);
+  assert.equal(state.activeMatchSeen, false);
   assert.equal(destroyMatch(state, { MatchGuid: 'match-2' }), false);
 });
 

@@ -372,7 +372,9 @@ async function poll(cfg, meta = {}) {
     const modes = withMmrChanges(acceptedMmr.modes, lastData?.modes);
     hasLiveMmrBaseline = true;
     const careerStats = scraped.careerStats;
-    const sessionData = updateSession(modes);
+    const sessionData = updateSession(modes, {
+      countResults: isFast || !statsApiConnected || !matchLifecycle.activeMatchSeen,
+    });
     if (sessionData.events?.length) for (const ev of sessionData.events) sendLog(ev.msg, ev.type);
     if (!isFast && acceptedMmr.confirmed.length) {
       const changes = acceptedMmr.confirmed.map(change => `${change.name}: ${change.from} → ${change.to}`).join(' | ');
