@@ -88,6 +88,10 @@ Selecciona exactamente qué estadísticas incluir:
 
 > Si prefieres la linea de comandos: `npm install` una sola vez, luego `npm start` cada vez.
 
+### Icono en Windows
+
+RL MMR Tracker usa el icono de cohete en la ventana, la barra de tareas y los paquetes de Windows. Si un acceso directo antiguo conserva el icono anterior, vuelve a anclar la aplicación desde la ventana actualizada.
+
 ---
 
 ## Configuracion de Rocket League Stats API

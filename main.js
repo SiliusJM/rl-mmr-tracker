@@ -4,6 +4,8 @@ const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
+if (process.platform === 'win32') app.setAppUserModelId('com.siliusxix.rl-mmr-tracker');
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) { app.quit(); process.exit(0); }
 app.on('second-instance', () => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } });
@@ -156,7 +158,7 @@ let matchLifecycle = createMatchLifecycleState();
 }());
 
 function createWindow() {
-  mainWin = new BrowserWindow({ width: 920, height: 680, minWidth: 700, minHeight: 540, webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true }, title: '🚀 RL MMR Tracker', backgroundColor: '#0d0d1a', show: false });
+  mainWin = new BrowserWindow({ width: 920, height: 680, minWidth: 700, minHeight: 540, icon: path.join(__dirname, 'assets', 'rocket.ico'), webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true }, title: '🚀 RL MMR Tracker', backgroundColor: '#0d0d1a', show: false });
   mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWin.setMenuBarVisibility(false);
   mainWin.once('ready-to-show', () => mainWin.show());
