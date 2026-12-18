@@ -129,30 +129,13 @@
         </div>
 
         <div class="field-group">
-          <label for="cfg-tracker-sync">Sincronización de MMR</label>
-          <select id="cfg-tracker-sync" aria-describedby="tracker-sync-hint">
-            <option value="fast">Rápida (puede abrir Tracker.gg)</option>
-            <option value="quiet">Abrir el navegador una vez al iniciar</option>
-          </select>
-          <p class="hint" id="tracker-sync-hint">Si el tracker está activo, guarda los cambios y pulsa DETENER y luego INICIAR.</p>
-        </div>
-
-        <div class="field-group" id="fast-interval-group">
           <label for="cfg-interval">Intervalo de actualización</label>
           <div class="input-suffix">
-            <input id="cfg-interval" type="number" min="30" max="600" placeholder="30" aria-describedby="fast-interval-hint">
+            <input id="cfg-interval" type="number" min="30" max="600" placeholder="60">
             <span class="suffix">segundos</span>
           </div>
-          <p class="hint" id="fast-interval-hint">La consulta normal se hace cada 30 segundos por defecto. Tracker.gg puede abrirse al iniciar o después de una partida. Si el sitio pide verificación, complétala en el navegador.</p>
-        </div>
-
-        <div class="field-group" id="quiet-interval-group" hidden>
-          <label for="cfg-quiet-interval">Intervalo en segundo plano</label>
-          <div class="input-suffix">
-            <input id="cfg-quiet-interval" type="number" min="5" max="10" step="any" value="6" aria-describedby="quiet-interval-hint">
-            <span class="suffix">minutos</span>
-          </div>
-          <p class="hint" id="quiet-interval-hint">Tracker.gg se abre una vez por ejecución para una posible verificación manual. Después, el tracker consulta cada 5 a 10 minutos sin volver a abrir el navegador. Si se deniega el acceso, el overlay conserva el MMR disponible.</p>
+          <p class="hint">Cada cuántos segundos se consulta el tracker. Mínimo 30 s.<br>
+            <em>Nota:</em> el contador "Update in 3:18" que ves en tracker.gg es el caché del sitio web, no el tuyo.</p>
         </div>
 
         <div class="field-group">
@@ -260,7 +243,7 @@
       <div id="test-result" class="test-result hidden"></div>
 
       <div class="settings-footer">
-        <button id="btn-test" class="btn-secondary">🔌 Probar StreamElements</button>
+        <button id="btn-test" class="btn-secondary">🔌 Probar conexión</button>
         <button id="btn-save" class="btn-primary">💾 Guardar</button>
       </div>
 

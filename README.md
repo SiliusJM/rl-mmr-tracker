@@ -28,7 +28,7 @@ Aplicacion de escritorio para streamers de Rocket League que rastrea tu MMR comp
 - Contador de ganados/perdidos del dia (se resetea a medianoche)
 - Soporte para temporadas anteriores (hasta 2 temporadas atrás)
 - **Deteccion inmediata del resultado de la partida** mediante la Stats API local de Rocket League
-- **Dos modos de sincronización de MMR** con vigilancia rápida al terminar una partida o consultas espaciadas sin abrir el navegador
+- **Vigilancia rapida de Tracker.gg despues de cada partida** para actualizar el MMR tan pronto como Tracker.gg publique el cambio
 
 ### Vista de Perfil Completo (OBS)
 - **URL:** `http://localhost:3030/obs/profile`
@@ -88,10 +88,6 @@ Selecciona exactamente qué estadísticas incluir:
 
 > Si prefieres la linea de comandos: `npm install` una sola vez, luego `npm start` cada vez.
 
-### Icono en Windows
-
-Identifica **RL MMR Tracker** en la barra de tareas por su icono de cohete. El mismo icono está configurado para el instalador y la versión portátil de Windows. Si tienes un acceso directo anterior anclado con el icono genérico, puedes volver a anclar el tracker desde su ventana actualizada.
-
 ---
 
 ## Configuracion de Rocket League Stats API
@@ -137,7 +133,7 @@ No es necesario cambiar `Port=49123` ni `WebPort=49124` salvo que tengas una con
 
 ### ¿Qué hace la Stats API?
 
-Cuando termina una partida, Rocket League informa el resultado al tracker mediante la conexión local. El programa puede entonces actualizar inmediatamente el contador `📊 Hoy: X Ganados - Y Perdidos`. En modo rápido, si sales de una partida después de que termina y Rocket League envía `MatchDestroyed`, ese evento también inicia la vigilancia de MMR. Los dos modos consultan Tracker.gg por separado para obtener el MMR.
+Cuando termina una partida, Rocket League informa el resultado al tracker mediante la conexión local. El programa puede entonces actualizar inmediatamente el contador `📊 Hoy: X Ganados - Y Perdidos`. Si sales de una partida después de que termina pero antes de permanecer en la pantalla final, Rocket League envía `MatchDestroyed`: el tracker inicia igualmente la vigilancia de MMR. Tracker.gg sigue consultándose por separado para obtener el nuevo MMR. Durante una partida activa, las lecturas de Tracker.gg pueden variar; el MMR visible sigue sincronizándose, pero esos cambios intermedios no suman partidas. Al terminar, el resultado se compara con el último MMR de una partida cerrada.
 
 ---
 
@@ -167,30 +163,17 @@ StreamElements funciona tanto si vinculaste Twitch como YouTube. Cada plataforma
 - **Nombre:** el comando que usaran los viewers (ej: `rangoo` -> el viewer escribe `!rangoo`).
 - El tracker actualiza ese comando automaticamente en cada ciclo.
 
-### 4. Sincronización de MMR
-
-En **Configuración → Sincronización de MMR**, elige el modo y guarda los cambios. Si el tracker está activo, pulsa **DETENER** y luego **INICIAR** para aplicar el modo y el intervalo en segundo plano.
-
-| Modo | Actualización del MMR | Navegador |
-|---|---|---|
-| **Rápida (puede abrir Tracker.gg)** | Consulta el perfil cada **30 segundos** por defecto y activa consultas rápidas al terminar una partida. | Abre Tracker.gg al iniciar y puede volver a abrirlo después de una partida. Si el sitio pide verificación, complétala en el navegador. |
-| **Abrir el navegador una vez al iniciar** | Espera al primer intervalo y luego consulta en segundo plano. Puedes ajustar el intervalo entre **5 y 10 minutos**, con **6 minutos** por defecto. | Abre Tracker.gg la primera vez que inicias este modo después de abrir la aplicación. Tras la apertura inicial, los reintentos y los ciclos **DETENER → INICIAR** se hacen sin abrir el navegador. |
-
-**Probar StreamElements** comprueba el acceso a la cuenta de StreamElements. Los resultados de las consultas de MMR aparecen en **Actividad** al iniciar el tracker.
-
-Ambos modos alimentan los overlays personalizados de OBS y el comando de StreamElements. La Stats API local de Rocket League puede actualizar las victorias y derrotas de inmediato en los dos modos. En el modo de apertura única, el contador depende de esos eventos locales, porque un cambio acumulado de MMR puede corresponder a varias partidas.
-
 ---
 
 ## Intervalos de actualizacion y rendimiento
 
-En **Rápida**, el intervalo normal es de **30 segundos** por defecto y se puede ajustar hasta 10 minutos. En el modo de apertura única, los finales de partida, las reconexiones y los cambios de configuración respetan el intervalo del perfil. Al obtener el perfil por primera vez, el tracker también puede consultar hasta dos temporadas anteriores en segundo plano.
+El intervalo normal por defecto es de **30 segundos**. Se mantiene un minimo efectivo de 30 segundos y un maximo de 10 minutos para evitar consultas innecesarias a Tracker.gg.
 
-En ambos modos, el tracker sigue consultando el MMR según el intervalo configurado aunque Rocket League se desconecte.
+Durante una partida, la Stats API local informa el final para activar una vigilancia rápida de Tracker.gg. Si se pierde ese evento al salir pronto, el evento de salida de partida también la activa. Si Rocket League se desconecta por completo, el polling normal de Tracker.gg continúa para que el MMR no quede congelado.
 
 Los overlays de OBS ya no hacen una consulta repetida cada 5 segundos. Mantienen una conexion local ligera con el tracker y se actualizan solo cuando cambian los datos visibles.
 
-### Vigilancia post-partida en modo rápido
+### Vigilancia post-partida
 
 Las consultas rapidas se realizan con este esquema:
 
@@ -204,17 +187,15 @@ Durante esta vigilancia se pausa temporalmente el polling normal para evitar con
 
 ### Respaldo si falta un evento de Rocket League
 
-Después de la primera lectura válida, un cambio en las consultas normales se confirma con **dos lecturas consecutivas** de Tracker.gg. Con un intervalo de 6 minutos, un cambio puede tardar hasta unos 12 minutos desde que Tracker.gg lo publica, si las dos consultas tienen éxito. En modo rápido, el cambio confirmado también puede servir de respaldo para el contador cuando no hay una partida activa detectada o se pierde la conexión local.
+Para evitar que una salida rápida obligue a detener e iniciar la aplicación, las lecturas normales también pueden sincronizar el MMR. Un cambio se acepta solo cuando Tracker.gg devuelve el mismo valor en **dos lecturas consecutivas**. Esta confirmación sincroniza el MMR, pero durante una partida activa no añade una victoria ni una derrota al contador. Si no hay una partida activa detectada o se pierde la conexión con Rocket League, el cambio confirmado sigue sirviendo como respaldo para el contador.
 
 ### Verificación de Tracker.gg (HTTP 403/429)
 
-En **Abrir el navegador una vez al iniciar**, puedes completar cualquier comprobación manual en la página que se abre al inicio. La consulta en segundo plano es independiente de esa sesión del navegador y todavía puede recibir un `403`. **Actividad** informa si Tracker.gg deniega una consulta, limita la frecuencia (`429`) o devuelve una comprobación de navegador identificable. Ante una denegación, se conserva el último MMR disponible.
+Tracker.gg puede pedir una comprobación del navegador o limitar temporalmente las consultas con HTTP `403` o `429`. Después de validar StreamElements, al pulsar **INICIAR** el tracker abre automáticamente `https://rocketleague.tracker.network/` en el navegador predeterminado de Windows para sincronizar la sesión antes de comenzar el polling. Si aun así Tracker.gg devuelve `403` o `429` durante el polling normal, la aplicación muestra únicamente el aviso `Tracker.gg pidió verificación. Se abrirá cuando termine la partida.`, sin repetir el error HTTP. Al detectar el fin de la siguiente partida, abre Tracker si hay una verificación pendiente; si el error ocurre durante la vigilancia post-partida, también intenta abrirlo en ese momento. Las aperturas de recuperación respetan un máximo de una cada 5 minutos, mientras que cada nuevo inicio del tracker vuelve a abrir el navegador para sincronizar.
 
-Tras cualquiera de esos avisos, el tracker espera al menos otro intervalo. Si Tracker.gg envía un plazo mayor en `Retry-After`, se respeta ese plazo. Tracker Network indica que su API de Rocket League no está disponible para terceros. El intervalo determina cuándo se vuelve a consultar y el acceso depende de la respuesta del sitio. [Respuesta de Tracker Network sobre la API](https://feedback.tracker.gg/t/regarding-on-development-api/65636/2)
+La aplicación no resuelve, automatiza ni intenta eludir CAPTCHA alguno: solo abre la página pública de Tracker.gg para que su verificación normal del navegador pueda completarse. Si el sitio exige intervención humana en vez de una comprobación automática, será necesario completar esa verificación directamente en el navegador.
 
-En **Rápida**, después de validar StreamElements la aplicación abre la página pública de Tracker.gg en el navegador predeterminado. Si llega un `403` o `429` en una consulta normal, espera al siguiente fin de partida para intentar abrirla de nuevo. Una respuesta de ese tipo durante la vigilancia post-partida puede abrirla en ese momento. Las aperturas de recuperación se limitan a una cada 5 minutos. Si el sitio pide una verificación humana, se completa directamente en el navegador.
-
-En una sesión real de **30 partidas clasificatorias 3v3** con modo rápido (15:42–17:59), Tracker.gg solicitó verificación en **6 ocasiones**. El intervalo entre solicitudes consecutivas fue de **20:05, 20:04, 23:26, 24:18 y 20:16**, con un promedio de **21 minutos 38 segundos**. La apertura inicial del navegador al pulsar **INICIAR** no se cuenta como una solicitud de verificación.
+En una sesión real de **30 partidas clasificatorias 3v3** (15:42–17:59), Tracker.gg solicitó verificación en **6 ocasiones**. El intervalo entre solicitudes consecutivas fue de **20:05, 20:04, 23:26, 24:18 y 20:16**, con un promedio de **21 minutos 38 segundos**. La apertura inicial del navegador al pulsar **INICIAR** no se cuenta como una solicitud de verificación.
 
 ### Mensajes al terminar una partida
 
@@ -253,8 +234,8 @@ El tracker esta diseñado para correr en segundo plano sin afectar tu juego ni t
 | **Disco** | Sin escritura continua. Solo guarda `config.json` al cambiar configuracion |
 
 **Impacto real en streaming/gaming: ninguno.**
-- El modo rápido usa un navegador en segundo plano para consultar el perfil. El modo de apertura única hace las consultas periódicas directamente.
-- Las consultas rápidas post-partida se detienen al detectar el cambio de MMR o agotar los reintentos.
+- El navegador corre headless (sin ventana visible) y solo se activa durante el scraping.
+- Las consultas rapidas post-partida son temporales y se detienen cuando Tracker.gg publica el MMR o al llegar a 5 minutos.
 - No interfiere con OBS, Rocket League ni con el ancho de banda de tu partida.
 
 ---

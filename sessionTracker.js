@@ -61,7 +61,7 @@ function consumeExternalResultForDelta(delta) {
   return true;
 }
 
-function updateSession(modesArray, { countResults = true, inferResults = true } = {}) {
+function updateSession(modesArray, { countResults = true } = {}) {
   const today = new Date().toDateString();
   const events = [];
   if (today !== currentDay) {
@@ -96,8 +96,6 @@ function updateSession(modesArray, { countResults = true, inferResults = true } 
     if (consumeExternalResultForDelta(delta)) {
       // Rocket League already counted this result immediately.
       events.push({ msg: `📈 MMR confirmado por Tracker.gg (${delta > 0 ? '+' : ''}${delta}).`, type: 'info' });
-    } else if (!inferResults) {
-      continue;
     } else if (delta > 0) {
       wins++;
       events.push({ msg: `¡Victoria detectada! (+${delta} MMR)`, type: 'success' });

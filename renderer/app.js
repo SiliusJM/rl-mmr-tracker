@@ -22,14 +22,6 @@ const prev1Section     = document.getElementById('prev1-section');
 const prev2Section     = document.getElementById('prev2-section');
 const prev1Cards       = document.getElementById('prev1-cards');
 const prev2Cards       = document.getElementById('prev2-cards');
-const trackerSyncMode  = document.getElementById('cfg-tracker-sync');
-const quietInterval    = document.getElementById('cfg-quiet-interval');
-
-function showTrackerInterval() {
-  const quiet = trackerSyncMode.value === 'quiet';
-  document.getElementById('fast-interval-group').hidden = quiet;
-  document.getElementById('quiet-interval-group').hidden = !quiet;
-}
 
 /* ── Status ── */
 function setStatus(state) {
@@ -107,10 +99,7 @@ async function openSettings() {
   document.getElementById('cfg-token').value      = cfg.streamElementsToken || '';
   document.getElementById('cfg-channelid').value  = cfg.channelId || '';
   document.getElementById('cfg-command').value    = cfg.commandName || 'rango';
-  document.getElementById('cfg-interval').value   = Math.round((cfg.pollInterval || 30000) / 1000);
-  trackerSyncMode.value = cfg.trackerSyncMode || 'fast';
-  quietInterval.value = (cfg.trackerQuietInterval || 360000) / 60000;
-  showTrackerInterval();
+  document.getElementById('cfg-interval').value   = Math.round((cfg.pollInterval || 60000) / 1000);
   document.getElementById('cfg-show-record').checked = cfg.showRecord !== false;
   document.getElementById('cfg-show-prev1').checked  = cfg.showPrevSeason1 !== false;
   document.getElementById('cfg-show-prev2').checked  = cfg.showPrevSeason2 === true;
@@ -164,9 +153,7 @@ function readSettingsForm() {
     streamElementsToken: document.getElementById('cfg-token').value.trim(),
     channelId:           document.getElementById('cfg-channelid').value.trim(),
     commandName:         document.getElementById('cfg-command').value.trim() || 'rango',
-    pollInterval:        Math.max(30, parseInt(document.getElementById('cfg-interval').value, 10) || 30) * 1000,
-    trackerSyncMode:      trackerSyncMode.value,
-    trackerQuietInterval: Math.round((Number(quietInterval.value) || 6) * 60000),
+    pollInterval:        Math.max(30, parseInt(document.getElementById('cfg-interval').value, 10) || 60) * 1000,
     selectedModeIds:     checked.length > 0 ? checked : currentSelectedIds,
     showRecord:          document.getElementById('cfg-show-record').checked,
     showPrevSeason1:     document.getElementById('cfg-show-prev1').checked,
@@ -264,7 +251,6 @@ function toggleStatsSelector() {
 
 document.getElementById('cfg-twitch-show-stats').addEventListener('change', toggleStatsSelector);
 document.getElementById('cfg-twitch-format').addEventListener('change', toggleStatsSelector);
-trackerSyncMode.addEventListener('change', showTrackerInterval);
 
 /* ── Tracker controls ── */
 async function startTracker() {
