@@ -209,10 +209,31 @@ async function fetchTrackerJson(page, url) {
   return result.json;
 }
 
-async function scrapeCurrentSeason(platform, username) {
-  const page = await getApiPage();
-  const apiBase = apiProfileUrl(platform, username);
-  const json = await fetchTrackerJson(page, apiBase);
+async function fetchTrackerWithoutBrowser(url, signal) {
+  const timeout = AbortSignal.timeout(30000);
+  const response = await fetch(url, {
+    headers: { Accept: 'application/json' },
+    redirect: 'error',
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  const { status } = response;
+  const challenge = response.headers.get('cf-mitigated') === 'challenge';
+  if (!response.ok || challenge) {
+    const retryAfter = response.headers.get('retry-after')?.trim();
+    const retryAt = retryAfter && (/^\d+$/.test(retryAfter)
+      ? Date.now() + Number(retryAfter) * 1000
+      : Date.parse(retryAfter));
+    await response.body?.cancel();
+    throw Object.assign(new Error(`Tracker API respondio HTTP ${status}`), {
+      status, challenge,
+      retryAt: Number.isFinite(retryAt) ? retryAt : 0,
+    });
+  }
+  return response.json();
+}
+
+async function scrapeCurrentSeason(apiBase, fetchJson) {
+  const json = await fetchJson(apiBase);
   const segments = extractSegmentsFromPayload(json);
 
   if (!segments) throw new Error('Tracker API no devolvio segmentos de perfil.');
@@ -220,37 +241,27 @@ async function scrapeCurrentSeason(platform, username) {
   const parsed = parseSegments(segments);
   if (!parsed.modes) throw new Error('Tracker API devolvio segmentos sin MMR valido.');
 
-  return { modes: parsed.modes, careerStats: parsed.careerStats };
+  return { ...parsed, currentSeason: detectCurrentSeason(segments) };
 }
 
 let prevSeasonCache = { prev1: null, prev2: null, fetched: false };
 
-async function scrapePreviousSeasonsDirect(platform, username) {
-  const page = await getApiPage();
-  const apiBase = apiProfileUrl(platform, username);
+async function scrapePreviousSeasonsDirect(apiBase, fetchJson, currentSeason, onAccessError) {
+  if (!currentSeason) {
+    global.sendLogToUI?.('No se pudo detectar la temporada actual en Tracker.gg.', 'warn');
+    return { prev1: null, prev2: null };
+  }
+  const targetSeasons = [currentSeason - 1, currentSeason - 2];
+  const captured = {};
 
   try {
-    if (global.sendLogToUI) global.sendLogToUI('Detectando temporada actual de tracker.gg...', 'info');
-
-    const profileJson = await fetchTrackerJson(page, apiBase);
-    const currentSegments = extractSegmentsFromPayload(profileJson);
-    const currentSeason = detectCurrentSeason(currentSegments);
-
-    if (!currentSeason) {
-      if (global.sendLogToUI) global.sendLogToUI('No se pudo detectar la temporada actual en tracker.gg.', 'warn');
-      return { prev1: null, prev2: null };
-    }
-
-    const targetSeasons = [currentSeason - 1, currentSeason - 2];
-    const captured = {};
-
     if (global.sendLogToUI) {
       global.sendLogToUI(`Temporada actual detectada: ${currentSeason}. Buscando ${targetSeasons.join(' y ')}...`, 'info');
     }
 
     // Historical data is deliberately sequential and outside the hot polling path.
     for (const seasonKey of targetSeasons) {
-      const json = await fetchTrackerJson(page, `${apiBase}/segments/playlist?season=${seasonKey}`);
+      const json = await fetchJson(`${apiBase}/segments/playlist?season=${seasonKey}`);
       const segments = extractSegmentsFromPayload(json);
       const modes = Array.isArray(segments) ? parseSeasonSegments(segments) : null;
 
@@ -261,42 +272,47 @@ async function scrapePreviousSeasonsDirect(platform, username) {
         console.log(`[INFO] ${msg}`);
       }
     }
-
-    return {
-      prev1: captured[String(targetSeasons[0])] || null,
-      prev2: captured[String(targetSeasons[1])] || null,
-    };
   } catch (err) {
-    console.warn('[WARN] scrapePreviousSeasons fallo:', err.message);
-    return { prev1: null, prev2: null };
+    if (onAccessError && (err.challenge || err.status === 403 || err.status === 429)) onAccessError(err);
+    else if (err.name !== 'AbortError') console.warn('[WARN] scrapePreviousSeasons fallo:', err.message);
   }
+  return {
+    prev1: captured[targetSeasons[0]] || null,
+    prev2: captured[targetSeasons[1]] || null,
+  };
 }
 
-async function scrapeProfile(platform, username) {
+async function scrapeProfile(platform, username, { quiet = false, signal, onAccessError } = {}) {
   // Only the current profile is awaited. Historical seasons never block a poll.
-  const currentData = await scrapeCurrentSeason(platform, username);
+  const cache = prevSeasonCache;
+  const apiBase = apiProfileUrl(platform, username);
+  const fetchJson = quiet
+    ? url => fetchTrackerWithoutBrowser(url, signal)
+    : async url => fetchTrackerJson(await getApiPage(), url);
+  const currentData = await scrapeCurrentSeason(apiBase, fetchJson);
 
-  if (!prevSeasonCache.fetched) {
-    prevSeasonCache.fetched = true;
+  if (cache === prevSeasonCache && !cache.fetched && !signal?.aborted) {
+    cache.fetched = true;
     if (global.sendLogToUI) global.sendLogToUI('Iniciando descarga de temporadas anteriores...', 'info');
 
-    scrapePreviousSeasonsDirect(platform, username)
+    scrapePreviousSeasonsDirect(apiBase, fetchJson, currentData.currentSeason, onAccessError)
       .then(seasons => {
-        prevSeasonCache = { ...seasons, fetched: true };
-        if (global.sendLogToUI) global.sendLogToUI('Datos de temporadas anteriores cargados con exito.', 'success');
+        if (cache !== prevSeasonCache || signal?.aborted || (!seasons.prev1 && !seasons.prev2)) return;
+        Object.assign(cache, seasons);
+        global.sendLogToUI?.('Datos de temporadas anteriores cargados.', 'success');
         if (typeof process.onUpdateSeasons === 'function') process.onUpdateSeasons(prevSeasonCache);
       })
       .catch(err => {
         console.warn('[WARN] Error cargando temporadas:', err.message);
-        prevSeasonCache.fetched = false;
+        cache.fetched = false;
       });
   }
 
   return {
     modes: currentData.modes,
     careerStats: currentData.careerStats,
-    prevSeason1: prevSeasonCache.prev1,
-    prevSeason2: prevSeasonCache.prev2,
+    prevSeason1: cache.prev1,
+    prevSeason2: cache.prev2,
   };
 }
 

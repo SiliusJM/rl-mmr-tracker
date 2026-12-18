@@ -4,6 +4,8 @@ const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
+if (process.platform === 'win32') app.setAppUserModelId('com.siliusxix.rl-mmr-tracker');
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) { app.quit(); process.exit(0); }
 app.on('second-instance', () => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } });
@@ -70,6 +72,7 @@ const DEFAULT_CFG = {
   platform: 'epic', username: '', streamElementsToken: '', channelId: '', commandName: 'rango',
   // Normal tracking is deliberately moderate. Fast checks after a match are handled separately below.
   pollInterval: 30000, selectedModeIds: [10, 11, 13, 28], showRecord: true,
+  trackerSyncMode: 'fast', trackerQuietInterval: 360000,
   obsPort: 3030, obsEnabled: true, showPrevSeason1: true, showPrevSeason2: false,
   twitchCommandFormat: 'modes', twitchShowStats: false, twitchStatsToShow: [],
   fastPollEnabled: true,
@@ -103,7 +106,15 @@ function normalizePollInterval(value) {
   // Keep this aligned with the settings UI: 30 seconds to 10 minutes.
   return Math.min(Math.max(Number(value) || DEFAULT_CFG.pollInterval, 30000), 600000);
 }
-function mergeConfig(cfg) { return { ...DEFAULT_CFG, ...cfg, pollInterval: normalizePollInterval(cfg.pollInterval), fastPollDelays: normalizeFastPollDelays(cfg) }; }
+function mergeConfig(cfg) {
+  return {
+    ...DEFAULT_CFG, ...cfg,
+    pollInterval: normalizePollInterval(cfg.pollInterval),
+    trackerSyncMode: cfg.trackerSyncMode === 'quiet' ? 'quiet' : 'fast',
+    trackerQuietInterval: Math.min(Math.max(Number(cfg.trackerQuietInterval) || DEFAULT_CFG.trackerQuietInterval, 300000), 600000),
+    fastPollDelays: normalizeFastPollDelays(cfg),
+  };
+}
 function getFastPollDelays() { return normalizeFastPollDelays(loadConfig()); }
 function saveConfig(cfg) { fs.writeFileSync(configPath(), JSON.stringify(mergeConfig(cfg), null, 2), 'utf8'); }
 
@@ -142,6 +153,11 @@ let lastMatchEndAt = 0;
 let fastPollInProgress = false;
 let lastTrackerRecoveryBrowserAt = 0;
 let trackerVerificationPending = false;
+let quietTrackerInterval = 0;
+let quietTrackerController = null;
+let quietStartupAt = null;
+let lastTrackerPollAt = null;
+let trackerRetryAt = 0;
 let rlLocalTeamNum = null;
 let hasLiveMmrBaseline = false;
 let normalMmrCandidates = createNormalMmrConfirmationState();
@@ -156,7 +172,7 @@ let matchLifecycle = createMatchLifecycleState();
 }());
 
 function createWindow() {
-  mainWin = new BrowserWindow({ width: 920, height: 680, minWidth: 700, minHeight: 540, webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true }, title: '🚀 RL MMR Tracker', backgroundColor: '#0d0d1a', show: false });
+  mainWin = new BrowserWindow({ width: 920, height: 680, minWidth: 700, minHeight: 540, icon: path.join(__dirname, 'assets', 'rocket.ico'), webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true }, title: '🚀 RL MMR Tracker', backgroundColor: '#0d0d1a', show: false });
   mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWin.setMenuBarVisibility(false);
   mainWin.once('ready-to-show', () => mainWin.show());
@@ -166,15 +182,22 @@ function createWindow() {
       if (isTracking && lastData) mainWin.webContents.send('data-update', lastData);
     }
   });
-  mainWin.on('closed', () => { isTracking = false; statsApiConnected = false; pollGeneration++; cancelFastPoll(); if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } rlStatsApi.stop(); closeBrowser().catch(() => {}); mainWin = null; });
+  mainWin.on('closed', () => { isTracking = false; statsApiConnected = false; pollGeneration++; quietTrackerController?.abort(); cancelFastPoll(); if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } rlStatsApi.stop(); closeBrowser().catch(() => {}); mainWin = null; });
 }
 
 function isTrackerAccessError(err) {
   return /Tracker API respondio HTTP (?:403|429)\b/i.test(String(err?.message || err));
 }
 
+function openTrackerInDefaultBrowser(successMessage, failurePrefix, type = 'info') {
+  shell.openExternal(TRACKER_HOME_URL)
+    .then(() => sendLog(successMessage, type))
+    .catch(error => sendLog(`${failurePrefix}: ${error.message}`, 'warn'));
+}
+
 function openTrackerRecoveryBrowser({ force = false, reason = 'verification' } = {}) {
   const now = Date.now();
+  if (quietTrackerInterval || now < trackerRetryAt) return false;
   if (!force && now - lastTrackerRecoveryBrowserAt < TRACKER_RECOVERY_COOLDOWN_MS) return false;
   lastTrackerRecoveryBrowserAt = now;
 
@@ -185,12 +208,7 @@ function openTrackerRecoveryBrowser({ force = false, reason = 'verification' } =
     ? 'No se pudo abrir Tracker para sincronizar la información'
     : 'No se pudo abrir Tracker para la verificación';
 
-  // Use Electron's native shell integration, which hands the URL to the user's
-  // configured browser instead of attempting to launch a hidden command prompt.
-  // The app never reads, solves, or attempts to bypass Tracker's challenge.
-  shell.openExternal(TRACKER_HOME_URL)
-    .then(() => sendLog(successMessage, reason === 'startup' ? 'info' : 'warn'))
-    .catch(error => sendLog(`${failurePrefix}: ${error.message}`, 'warn'));
+  openTrackerInDefaultBrowser(successMessage, failurePrefix, reason === 'startup' ? 'info' : 'warn');
   return true;
 }
 
@@ -216,13 +234,29 @@ function cancelFastPoll() {
   if (fastPollTimer) { clearTimeout(fastPollTimer); fastPollTimer = null; }
   fastPollInProgress = false;
 }
-function scheduleNormalPoll() {
+function trackerPollWait() {
+  const lastActivityAt = Math.max(quietStartupAt ?? -Infinity, lastTrackerPollAt ?? -Infinity);
+  const quietNextPollAt = quietTrackerInterval ? lastActivityAt + quietTrackerInterval : 0;
+  return Math.max(0, Math.max(trackerRetryAt, quietNextPollAt) - Date.now());
+}
+
+function pauseQuietTracker(err) {
+  trackerRetryAt = Math.max(trackerRetryAt, Date.now() + quietTrackerInterval, err.retryAt || 0);
+  const minutes = Math.ceil((trackerRetryAt - Date.now()) / 60000);
+  let reason = 'Tracker.gg denegó la consulta';
+  if (err.challenge) reason = 'Tracker.gg pidió una comprobación del navegador';
+  else if (err.status === 429) reason = 'Tracker.gg limitó las consultas';
+  const mmrStatus = lastData?.modes?.length ? 'Se conserva el último MMR disponible.' : 'Aún no hay MMR disponible.';
+  sendLog(`${reason} (HTTP ${err.status}). ${mmrStatus} Próxima consulta en ${minutes} min como mínimo.`, 'warn');
+}
+
+function scheduleNormalPoll(delay = null) {
   if (!isTracking || fastPollInProgress || pollTimer) return;
-  const interval = normalizePollInterval(mergeConfig(loadConfig()).pollInterval);
+  const interval = delay ?? (quietTrackerInterval ? trackerPollWait() : normalizePollInterval(loadConfig().pollInterval));
   pollTimer = setTimeout(() => {
     pollTimer = null;
     poll(loadConfig(), { reason: 'normal' });
-  }, interval);
+  }, Math.min(interval, 2147483647));
 }
 function scheduleFastPoll(delayMs, generation, attempt) {
   if (!isTracking || generation !== fastPollGeneration) return;
@@ -230,7 +264,7 @@ function scheduleFastPoll(delayMs, generation, attempt) {
   fastPollTimer = setTimeout(async () => { fastPollTimer = null; if (!isTracking || generation !== fastPollGeneration) return; await poll(loadConfig(), { reason: 'match-end-fast', generation, attempt }); }, delayMs);
 }
 function startFastPoll(trigger = 'match-ended') {
-  if (!isTracking) return;
+  if (!isTracking || quietTrackerInterval || Date.now() < trackerRetryAt) return;
   const cfg = mergeConfig(loadConfig());
   if (cfg.fastPollEnabled === false) return;
   const now = Date.now();
@@ -296,7 +330,6 @@ function onStatsApiEvent({ event, data }) {
     return;
   }
   if (normalized !== 'matchended') return;
-  if (mergeConfig(loadConfig()).fastPollEnabled === false) return;
   observeMatch(matchLifecycle, data);
   if (!consumePostMatch(matchLifecycle, data)) return;
   startFastPoll('match-ended');
@@ -309,7 +342,7 @@ function onStatsApiEvent({ event, data }) {
 ipcMain.handle('load-config', () => mergeConfig(loadConfig()));
 ipcMain.handle('save-config', async (_e, cfg) => {
   const oldCfg = mergeConfig(loadConfig());
-  cfg = mergeConfig(cfg);
+  cfg = mergeConfig({ ...oldCfg, ...cfg });
   saveConfig(cfg);
   const newPort = cfg.obsPort || 3030;
   const oldPort = oldCfg.obsPort || 3030;
@@ -323,13 +356,29 @@ ipcMain.handle('test-connection', async (_e, { channelId, streamElementsToken, c
 ipcMain.handle('start-tracker', async () => {
   if (isTracking) return true;
   isTracking = true;
+  const generation = ++pollGeneration;
   const cfg = mergeConfig(loadConfig());
   if (!cfg.username || !cfg.streamElementsToken || !cfg.channelId) { isTracking = false; sendLog('Completa la configuración antes de iniciar.', 'error'); if (mainWin) mainWin.webContents.send('tracker-state', { running: false }); return false; }
   sendLog('Probando conexión con StreamElements...', 'info');
   const ok = await testStreamElementsConnection(cfg.channelId, cfg.commandName, cfg.streamElementsToken);
+  if (!isTracking || generation !== pollGeneration) return false;
   if (!ok) { isTracking = false; sendLog('No se pudo conectar con StreamElements. Verifica el token y el Channel ID.', 'error'); if (mainWin) mainWin.webContents.send('tracker-state', { running: false }); return false; }
   sendLog('Conexión con StreamElements verificada.', 'success');
-  openTrackerRecoveryBrowser({ force: true, reason: 'startup' });
+  quietTrackerInterval = cfg.trackerSyncMode === 'quiet' ? cfg.trackerQuietInterval : 0;
+  quietTrackerController = quietTrackerInterval ? new AbortController() : null;
+  if (quietTrackerInterval) {
+    if (quietStartupAt === null) {
+      quietStartupAt = Date.now();
+      openTrackerInDefaultBrowser(
+        'Tracker.gg se abrió una vez. Si pide verificación, complétala en el navegador.',
+        'No se pudo abrir Tracker.gg para la comprobación inicial'
+      );
+    }
+    const minutes = new Intl.NumberFormat('es', { maximumFractionDigits: 2 }).format(quietTrackerInterval / 60000);
+    sendLog(`Modo de apertura única. Intervalo del perfil de MMR en segundo plano: ${minutes} min.`, 'info');
+  } else {
+    openTrackerRecoveryBrowser({ force: true, reason: 'startup' });
+  }
   if (mainWin) mainWin.webContents.send('tracker-state', { running: true });
   resetPrevSeasonCache(); lastPublishedResponse = null; matchLifecycle = createMatchLifecycleState(); normalMmrCandidates = createNormalMmrConfirmationState(); rlLocalTeamNum = null; trackerVerificationPending = false; cancelFastPoll();
   hasLiveMmrBaseline = false;
@@ -338,17 +387,16 @@ ipcMain.handle('start-tracker', async () => {
   pollImmediatelyAfterCurrent = false;
   manualPollPending = false;
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
-  pollGeneration++;
   rlStatsApi.start({ host: cfg.rlStatsApiHost || '127.0.0.1', port: cfg.rlStatsApiPort || 49123 });
-  sendLog(cfg.fastPollEnabled === false ? 'Conexión con Rocket League Stats API iniciada.' : 'Detector de fin de partida iniciado.', 'info');
+  sendLog('Detector de fin de partida iniciado.', 'info');
   poll(cfg, { reason: 'startup' });
   return true;
 });
 ipcMain.handle('get-status', () => ({ running: isTracking, data: lastData, fastPoll: fastPollInProgress, statsApiConnected: rlStatsApi.isConnected() }));
 ipcMain.handle('get-modes-cache', () => loadModesCache());
 ipcMain.handle('get-obs-info', () => ({ port: obsServer.getPort() || (loadConfig().obsPort || 3030), running: obsServer.isRunning() }));
-ipcMain.handle('force-poll', () => { if (!isTracking) return false; if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } if (pollInProgress) manualPollPending = true; else setImmediate(() => poll(loadConfig(), { reason: 'manual' })); return true; });
-ipcMain.handle('stop-tracker', () => { isTracking = false; statsApiConnected = false; pollGeneration++; pollImmediatelyAfterCurrent = false; manualPollPending = false; trackerVerificationPending = false; normalMmrCandidates = createNormalMmrConfirmationState(); matchLifecycle = createMatchLifecycleState(); cancelFastPoll(); if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } rlStatsApi.stop(); closeBrowser().catch(() => {}); sendLog('Tracker detenido.', 'info'); if (mainWin) mainWin.webContents.send('tracker-state', { running: false }); return true; });
+ipcMain.handle('force-poll', () => { if (!isTracking || quietTrackerInterval) return false; if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } if (pollInProgress) manualPollPending = true; else setImmediate(() => poll(loadConfig(), { reason: 'manual' })); return true; });
+ipcMain.handle('stop-tracker', () => { isTracking = false; statsApiConnected = false; pollGeneration++; quietTrackerController?.abort(); pollImmediatelyAfterCurrent = false; manualPollPending = false; trackerVerificationPending = false; normalMmrCandidates = createNormalMmrConfirmationState(); matchLifecycle = createMatchLifecycleState(); cancelFastPoll(); if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } rlStatsApi.stop(); closeBrowser().catch(() => {}); sendLog('Tracker detenido.', 'info'); if (mainWin) mainWin.webContents.send('tracker-state', { running: false }); return true; });
 
 async function poll(cfg, meta = {}) {
   if (!isTracking) return null;
@@ -360,10 +408,24 @@ async function poll(cfg, meta = {}) {
   }
   const isFast = meta.reason === 'match-end-fast';
   if (!isFast && fastPollInProgress) return null;
+  const wait = trackerPollWait();
+  if (wait > 0) {
+    if (isFast) cancelFastPoll();
+    scheduleNormalPoll(wait);
+    return null;
+  }
   pollInProgress = true;
   const generation = pollGeneration;
+  const quiet = quietTrackerInterval > 0;
+  lastTrackerPollAt = Date.now();
   try {
-    const scraped = await scrapeProfile(cfg.platform, cfg.username);
+    const scraped = await scrapeProfile(cfg.platform, cfg.username, {
+      quiet,
+      signal: quietTrackerController?.signal,
+      onAccessError: err => {
+        if (isTracking && generation === pollGeneration) pauseQuietTracker(err);
+      },
+    });
     if (!isTracking || generation !== pollGeneration) return null;
     const acceptedMmr = reconcileTrackerMmr(scraped.modes, lastData?.modes, {
       allowChanges: isFast || !hasLiveMmrBaseline,
@@ -373,7 +435,8 @@ async function poll(cfg, meta = {}) {
     hasLiveMmrBaseline = true;
     const careerStats = scraped.careerStats;
     const sessionData = updateSession(modes, {
-      countResults: isFast || !statsApiConnected || !matchLifecycle.activeMatchSeen,
+      countResults: quiet || isFast || !statsApiConnected || !matchLifecycle.activeMatchSeen,
+      inferResults: !quiet,
     });
     if (sessionData.events?.length) for (const ev of sessionData.events) sendLog(ev.msg, ev.type);
     if (!isFast && acceptedMmr.confirmed.length) {
@@ -405,6 +468,10 @@ async function poll(cfg, meta = {}) {
     }
   } catch (err) {
     if (!isTracking || generation !== pollGeneration) return null;
+    if (quiet && (err.challenge || err.status === 403 || err.status === 429)) {
+      pauseQuietTracker(err);
+      return null;
+    }
     const accessError = isTrackerAccessError(err);
     if (accessError) {
       if (isFast) openTrackerRecoveryBrowser();
@@ -436,8 +503,9 @@ async function poll(cfg, meta = {}) {
 rlStatsApi.on('connected', () => {
   statsApiConnected = true;
   if (!isTracking) return;
-  sendLog(statsApiEverConnected ? '✅ Rocket League Stats API conectada. Consultas reanudadas.' : 'Rocket League Stats API conectada. Polling de Tracker.gg iniciado.', 'success');
+  sendLog(quietTrackerInterval ? '✅ Rocket League Stats API conectada. Detección local de resultados activa.' : statsApiEverConnected ? '✅ Rocket League Stats API conectada. Consultas reanudadas.' : 'Rocket League Stats API conectada. Polling de Tracker.gg iniciado.', 'success');
   statsApiEverConnected = true;
+  if (quietTrackerInterval) return;
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
   if (pollInProgress) pollImmediatelyAfterCurrent = true;
   poll(loadConfig(), { reason: 'normal' });

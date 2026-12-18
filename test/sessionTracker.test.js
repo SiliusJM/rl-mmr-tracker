@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { updateSession, getSession, resetSession } = require('../sessionTracker');
+const { updateSession, getSession, recordMatchResult, resetSession } = require('../sessionTracker');
 const { createNormalMmrConfirmationState, reconcileTrackerMmr } = require('../mmrConfirmation');
 const { createMatchLifecycleState, observeMatch, consumePostMatch } = require('../matchLifecycle');
 
@@ -58,5 +58,20 @@ test('normal MMR fallback still counts a result when no match is active', () => 
   updateSession([mode(978)]);
   updateSession([mode(987)]);
   assert.deepEqual(getSession(), { wins: 1, losses: 0 });
+  resetSession();
+});
+
+test('quiet MMR changes preserve local results and advance the fallback baseline', () => {
+  resetSession();
+  updateSession([mode(978)], { inferResults: false });
+  recordMatchResult('win');
+  updateSession([mode(996)], { inferResults: false });
+  updateSession([mode(988)], { inferResults: false });
+  assert.deepEqual(getSession(), { wins: 1, losses: 0 });
+
+  updateSession([mode(988)]);
+  assert.deepEqual(getSession(), { wins: 1, losses: 0 });
+  updateSession([mode(995)]);
+  assert.deepEqual(getSession(), { wins: 2, losses: 0 });
   resetSession();
 });

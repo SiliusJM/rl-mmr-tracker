@@ -28,9 +28,11 @@
       "rlStatsApi.js",
       "obs-server.js",
       "index.js",
+      "assets/rocket.ico",
       "node_modules/**"
     ],
     "win": {
+      "icon": "assets/rocket.ico",
       "target": [
         { "target": "nsis", "arch": ["x64"] },
         { "target": "portable", "arch": ["x64"] }
